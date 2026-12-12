@@ -15,8 +15,8 @@ class TransfuserConfig:
 
     image_architecture: str = "resnet34"
     lidar_architecture: str = "resnet34"
-    bkb_path: str = "/home/users/bencheng.liao/.cache/huggingface/hub/checkpoints/resnet34.a1_in1k/pytorch_model.bin"
-    plan_anchor_path: str = "/home/users/bencheng.liao/PlanWrapper/playground/visualization/kmeans_navsim_traj_20.npy"
+    bkb_path: str = "/gpfs/accounts/rob535_navarch565_f26_class_root/rob535_navarch565_f26_class/nkreddy/DiffusionDrive-main/checkpoints/pytorch_model.bin"
+    plan_anchor_path: str = "/gpfs/accounts/rob535_navarch565_f26_class_root/rob535_navarch565_f26_class/nkreddy/DiffusionDrive-main/checkpoints/kmeans_navsim_traj_20.npy"
 
     latent: bool = False
     latent_rad_thresh: float = 4 * np.pi / 9

@@ -1,0 +1,4 @@
+defaults:
+  - scene_filter: project_subset
+
+data_split: mini

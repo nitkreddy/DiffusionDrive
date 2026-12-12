@@ -129,11 +129,34 @@ class V2TransfuserModel(nn.Module):
 
         output: Dict[str, torch.Tensor] = {"bev_semantic_map": bev_semantic_map}
 
-        trajectory = self._trajectory_head(trajectory_query,agents_query, cross_bev_feature,bev_spatial_shape,status_encoding[:, None],targets=targets,global_img=None)
-        output.update(trajectory)
-
         agents = self._agent_head(agents_query)
         output.update(agents)
+
+        obstacle_batches = None
+
+        if not self.training and getattr(self._trajectory_head, "use_constraint_reranking", False):
+            states = agents["agent_states"].detach().cpu().numpy()
+            labels = agents["agent_labels"].detach().cpu().numpy()
+
+            obstacle_batches = []
+
+            for batch_index in range(states.shape[0]):
+                confidence = 1.0 / (1.0 + np.exp(-np.clip(labels[batch_index], -50, 50)))
+                boxes = states[batch_index]
+
+                valid = (
+                    (confidence > 0.5)
+                    & np.isfinite(boxes).all(axis=1)
+                    & (boxes[:, 3] > 0)
+                    & (boxes[:, 4] > 0)
+                )
+
+                obstacle_batches.append(boxes[valid])
+
+        self._trajectory_head.obstacle_positions = obstacle_batches
+
+        trajectory = self._trajectory_head(trajectory_query,agents_query, cross_bev_feature,bev_spatial_shape,status_encoding[:, None],targets=targets,global_img=None)
+        output.update(trajectory)
 
         return output
 
@@ -552,7 +575,49 @@ class TrajectoryHead(nn.Module):
                 timestep=k,
                 sample=img
             ).prev_sample
-        mode_idx = poses_cls.argmax(dim=-1)
+        # optional constraint-aware trajectory selection
+        use_constraint_reranking = getattr(self, "use_constraint_reranking", False)
+
+        if use_constraint_reranking:
+            from navsim.agents.diffusiondrive.constraint_aware.trajectory_reranking import select_best_trajectory
+
+            selected_indices = []
+
+            obstacle_batches = getattr(self, "obstacle_positions", None)
+
+            for batch_index in range(bs):
+                candidate_trajectories = poses_reg[batch_index].detach().cpu().numpy()
+                confidence_scores = poses_cls[batch_index].detach().cpu().numpy()
+
+                obstacles = None
+                if obstacle_batches is not None:
+                    obstacles = obstacle_batches[batch_index]
+
+                best_index = select_best_trajectory(
+                    candidate_trajectories,
+                    confidence_scores,
+                    kinematic_weight=1.0,
+                    safety_weight=1.0,
+                    obstacle_positions=obstacles,
+                    time_step=0.5,
+                    method="confidence",
+                    confidence_margin=8.0,
+                )
+
+                selected_indices.append(best_index)
+
+            mode_idx = torch.tensor(
+                selected_indices,
+                device=poses_cls.device,
+                dtype=torch.long,
+            )
+        else:
+            mode_idx = poses_cls.argmax(dim=-1)
+
         mode_idx = mode_idx[...,None,None,None].repeat(1,1,self._num_poses,3)
         best_reg = torch.gather(poses_reg, 1, mode_idx).squeeze(1)
-        return {"trajectory": best_reg}
+        return {
+            "trajectory": best_reg,
+            "candidate_trajectories": poses_reg,
+            "candidate_scores": poses_cls,
+        }
