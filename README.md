@@ -1,114 +1,107 @@
-<div align="center">
-<img src="assets/logo.png" width="80">
-<h1>DiffusionDrive</h1>
-<h3>Truncated Diffusion Model for End-to-End Autonomous Driving</h3>
+# Constraint-Aware Trajectory Reranking for DiffusionDrive
 
-[Bencheng Liao](https://github.com/LegendBC)<sup>1,2</sup>, [Shaoyu Chen](https://scholar.google.com/citations?user=PIeNN2gAAAAJ&hl=en&oi=sra)<sup>2,3</sup>, Haoran Yin<sup>3</sup>, [Bo Jiang](https://scholar.google.com/citations?user=UlDxGP0AAAAJ&hl=en)<sup>2</sup>, [Cheng Wang](https://scholar.google.com/citations?user=PdJIyPIAAAAJ&hl=zh-CN)<sup>1,2</sup>, [Sixu Yan](https://sixu-yan.github.io/)<sup>2</sup>, Xinbang Zhang<sup>3</sup>, Xiangyu Li<sup>3</sup>, Ying Zhang<sup>3</sup>, [Qian Zhang](https://scholar.google.com/citations?user=pCY-bikAAAAJ&hl=zh-CN)<sup>3</sup>, [Xinggang Wang](https://xwcv.github.io)<sup>2 :email:</sup>
- 
-<sup>1</sup> Institute of Artificial Intelligence, HUST, <sup>2</sup> School of EIC, HUST, <sup>3</sup> Horizon Robotics
+**University of Michigan — ROB 535 Final Project**  
+**Authors:** Nithin Reddy, Rohan Chadha, Yuri Carnino
 
-(<sup>:email:</sup>) corresponding author, xgwang@hust.edu.cn
+This repository extends [DiffusionDrive](https://github.com/hustvl/DiffusionDrive) with an **inference-time, training-free trajectory reranker**. The goal is to evaluate whether explicit kinematic and obstacle-geometry penalties can influence which of the pretrained model's candidate trajectories is selected, without retraining DiffusionDrive.
 
-Accepted to CVPR 2025 as Highlight!
+> **Scope:** This is a research prototype evaluated on 138 NAVSIM mini scenes, not a validated collision-avoidance system. Lower geometric penalty does **not** establish a lower real-world collision rate.
 
-[![DiffusionDrive](https://img.shields.io/badge/Paper-DiffusionDrive-2b9348.svg?logo=arXiv)](https://arxiv.org/abs/2411.15139)&nbsp;
-[![huggingface weights](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-DiffusionDrive-yellow)](https://huggingface.co/hustvl/DiffusionDrive)&nbsp;
+## Method
 
+The pretrained DiffusionDrive model generates **20 candidate trajectories** and associated confidence scores per scene. The original baseline selects the highest-confidence candidate.
 
+The evaluated reranker:
 
-</div>
+1. Retains candidates whose confidence is within **8.0** of the highest score.
+2. Computes a **kinematic penalty** from soft violations of acceleration, curvature, lateral acceleration, and jerk limits.
+3. Computes a **geometric penalty** from overlap with obstacle boxes and proximity to those boxes.
+4. Selects the eligible trajectory with the **lowest combined penalty**, breaking near-equal-cost ties by confidence.
 
-## News
-* **` Apr. 4th, 2025`:** DiffusionDrive is awarded as CVPR 2025 Highlight!
-* **` Feb. 27th, 2025`:** DiffusionDrive is accepted to CVPR 2025!
-* **` Jan. 18th, 2025`:** We release the initial version of code and weight on nuScenes, along with documentation and training/evaluation scripts. Please run `git checkout nusc` to use it.
-* **` Dec. 16th, 2024`:** We release the initial version of code and weight on NAVSIM, along with documentation and training/evaluation scripts.
-* **` Nov. 25th, 2024`:** We released our paper on [Arxiv](https://arxiv.org/abs/2411.15139). Code/Models are coming soon. Please stay tuned! ☕️
+The evaluated weights are **1.0 for kinematic penalty** and **1.0 for geometric penalty**. The model weights and training procedure are unchanged.
 
+The selection logic is in `navsim/agents/diffusiondrive/constraint_aware/trajectory_reranking.py`, using `method="confidence"` and `confidence_margin=8.0`.
 
-## Table of Contents
-- [Introduction](#introduction)
-- [Qualitative Results on NAVSIM Navtest Split](#qualitative-results-on-navsim-navtest-split)
-- [Video Demo on Real-world Application](#video-demo-on-real-world-application)
-- [Getting Started](#getting-started)
-- [Contact](#contact)
-- [Acknowledgement](#acknowledgement)
-- [Citation](#citation)
+**Implementation distinction:** The same selector also retains an earlier `method="weighted"` option, which maximizes confidence minus penalty. **That option is not the method used for the final results below.** Similarly, the standalone kinematic and safety comparisons in `evaluate_final.py` are exploratory evaluations and should not be confused with the final live-model export.
 
-## Introduction
-Diffusion policy exhibits promising multimodal property and distributional expressivity in robotic field, while not ready for real-time end-to-end autonomous driving in more dynamic and open-world traffic scenes. To bridge this gap, we propose a novel truncated diffusion model, DiffusionDrive, for real-time end-to-end autonomous driving, which is much faster (10x reduction in diffusion denoising steps), more accurate (3.5 higher PDMS on NAVSIM), and more diverse (64% higher mode diversity score) than the vanilla diffusion policy. Without bells and whistles, DiffusionDrive achieves record-breaking 88.1 PDMS on NAVSIM benchmark with the same ResNet-34 backbone by directly learning from human demonstrations, while running at a real-time speed of 45 FPS.
+## Results
 
-<div align="center"><b>Truncated Diffusion Policy.</b>
-<img src="assets/truncated_diffusion_policy.png" />
-<b>Pipeline of DiffusionDrive. DiffusionDrive is highly flexible to integrate with onboard sensor data and existing perception modules.</b>
-<img src="assets/pipeline.png" />
-</div>
+The final reported comparison uses **138 NAVSIM mini scenes**. The authoritative results file is:
 
-## Qualitative Results on NAVSIM Navtest Split
-<div align="center">
-<b>Going straight with car-following and lane-changing behaviors.</b>
-<img src="assets/straight_0.png" />
-<b>Going straight with diverse lane-changing behavior, which interacts with traffic light and stops at the stop line.</b>
-<img src="assets/straight_1.png" />
-<b>Turning left with diverse lane-changing behavior, which interacts with surrounding agents.</b>
-<img src="assets/left_0.png" />
-<b>Turning right with car-following and overtaking behaviors.</b>
-<img src="assets/right_0.png" />
-</div>
+`experiments/project_evaluation/final_results/export_run_results.csv`
 
-## Video Demo on Real-world Application
+| Metric | Original DiffusionDrive | Constraint-aware reranking |
+|---|---:|---:|
+| Average displacement error (ADE) | 1.051 m | 1.256 m |
+| Final displacement error (FDE) | 3.138 m | 3.489 m |
+| Mean kinematic penalty | 1.0685 | 1.0685 |
+| Mean geometric safety penalty | 0.0503 | 0.0328 |
 
+The mean geometric penalty decreased by **34.8%**, while ADE and FDE increased by approximately **19.5%** and **11.2%**, respectively. The mean kinematic penalty was unchanged to the displayed precision. Reranking changed the selected trajectory in **3 of 138 scenes**.
 
-https://github.com/user-attachments/assets/bd2364f3-73fd-4c29-b8b2-ead11f78926d
+These results show a tradeoff, **not an overall driving-performance improvement**. In particular, two changed scenes exhibited large increases in displacement error. The geometric metric is a custom surrogate, not a measured collision rate.
 
+### Obstacle-source distinction
 
+- **Live trajectory selection:** uses obstacle boxes derived from the model's predicted agent states.
+- **Reported geometric evaluation metric:** uses cached obstacle annotations (`*_obstacles.npy`).
 
+These sources are different. The metric should not be interpreted as a closed-loop safety or collision-frequency measurement.
 
+## Code organization
 
-## Getting Started
+| Path | Purpose |
+|---|---|
+| `navsim/agents/diffusiondrive/constraint_aware/trajectory_reranking.py` | Candidate filtering and selection |
+| `navsim/agents/diffusiondrive/constraint_aware/kinematic_constraints.py` | Kinematic penalty calculation |
+| `navsim/agents/diffusiondrive/constraint_aware/safety_constraints.py` | Geometric overlap/proximity penalty |
+| `navsim/agents/diffusiondrive/transfuser_model_v2.py` | DiffusionDrive model integration |
+| `navsim/agents/diffusiondrive/transfuser_config.py` | Model configuration |
+| `export_live_figures.py` | Live-model evaluation, figures, and authoritative CSV export |
+| `evaluate_final.py` | Cached-candidate method comparisons and diagnostic outputs |
+| `experiments/project_evaluation/final_results/export_run_results.csv` | Final reported per-scene results |
 
-- [Getting started from NAVSIM environment preparation](https://github.com/autonomousvision/navsim?tab=readme-ov-file#getting-started-)
-- [Preparation of DiffusionDrive environment](docs/install.md)
-- [Training and Evaluation](docs/train_eval.md)
+Other evaluation and test scripts are provided as supporting utilities where included in the fork.
 
+## Setup and reproduction
 
-## Checkpoint
+1. Follow the **upstream DiffusionDrive** installation and NAVSIM data setup instructions, including its dependency and pretrained-checkpoint requirements.
+2. Ensure the DiffusionDrive checkpoint is available at the path expected by `export_live_figures.py` (currently `checkpoints/diffusiondrive_navsim_88p1_PDMS`), or update that script to point to your local checkpoint.
+3. Set `OPENSCENE_DATA_ROOT` to the directory containing the NAVSIM mini logs and sensor blobs.
+4. Ensure the project's `project_subset` scene-filter configuration is available in the expected NAVSIM configuration directory.
+5. Prepare the per-scene cached candidate/ground-truth `.npz` files and `*_obstacles.npy` files under `experiments/project_evaluation/`, as expected by the evaluation scripts.
+6. From the repository root, run the final live-model export:
 
-> Results on NAVSIM
+   ```bash
+   python export_live_figures.py
+   ```
 
+   This writes `experiments/project_evaluation/final_results/export_run_results.csv` and visualization outputs.
 
-| Method | Model Size | Backbone | PDMS | Weight Download |
-| :---: | :---: | :---: | :---:  | :---: |
-| DiffusionDrive | 60M | [ResNet-34](https://huggingface.co/timm/resnet34.a1_in1k) | [88.1](https://github.com/hustvl/DiffusionDrive/releases/download/DiffusionDrive_88p1_PDMS_Eval_file/diffusiondrive_88p1_PDMS.csv) | [Hugging Face](https://huggingface.co/hustvl/DiffusionDrive) |
+For a quick local test of the reranking functions:
 
-> Results on nuScenes
-
-
-| Method | Backbone | Weight | Log | L2 (m) 1s | L2 (m) 2s | L2 (m) 3s | L2 (m) Avg | Col. (%) 1s | Col. (%) 2s | Col. (%) 3s | Col. (%) Avg |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---:| :---: | :---: | :---: | :---: | :---: |
-| DiffusionDrive | ResNet-50 | [HF](https://huggingface.co/hustvl/DiffusionDrive) | [Github](https://github.com/hustvl/DiffusionDrive/releases/download/DiffusionDrive_nuScenes/diffusiondrive_stage2.log.log) |  0.27 | 0.54  | 0.90 |0.57 | 0.03  | 0.05 | 0.16 | 0.08  |
-
-
-
-## Contact
-If you have any questions, please contact [Bencheng Liao](https://github.com/LegendBC) via email (bcliao@hust.edu.cn).
-
-## Acknowledgement
-DiffusionDrive is greatly inspired by the following outstanding contributions to the open-source community: [NAVSIM](https://github.com/autonomousvision/navsim), [Transfuser](https://github.com/autonomousvision/transfuser), [Diffusion Policy](https://github.com/real-stanford/diffusion_policy), [MapTR](https://github.com/hustvl/MapTR), [VAD](https://github.com/hustvl/VAD), [SparseDrive](https://github.com/swc-17/SparseDrive).
-
-## Citation
-If you find DiffusionDrive is useful in your research or applications, please consider giving us a star 🌟 and citing it by the following BibTeX entry.
-
-```bibtex
- @article{diffusiondrive,
-  title={DiffusionDrive: Truncated Diffusion Model for End-to-End Autonomous Driving},
-  author={Bencheng Liao and Shaoyu Chen and Haoran Yin and Bo Jiang and Cheng Wang and Sixu Yan and Xinbang Zhang and Xiangyu Li and Ying Zhang and Qian Zhang and Xinggang Wang},
-  booktitle    = {{IEEE/CVF} Conference on Computer Vision and Pattern Recognition,
-                  {CVPR} 2025, Nashville, TN, USA, June 11-15, 2025},
-  pages        = {12037--12047},
-  publisher    = {Computer Vision Foundation / {IEEE}},
-  year         = {2025},
-  url          = {https://openaccess.thecvf.com/content/CVPR2025/html/Liao\_DiffusionDrive\_Truncated\_Diffusion\_Model\_for\_End-to-End\_Autonomous\_Driving\_CVPR\_2025\_paper.html},
-  doi          = {10.1109/CVPR52734.2025.01124}
-}
+```bash
+python -m unittest discover -s tests_constraint_aware
 ```
+
+**Reproducibility limitation:** The full NAVSIM dataset, pretrained checkpoint, and generated per-scene caches are not committed to this repository. Some scripts require these external/generated inputs and an environment compatible with upstream DiffusionDrive. The exported CSV is included to make the reported results inspectable without rerunning GPU inference. A clean-environment end-to-end reproduction has not been independently verified.
+
+**Avoid mixing runs:** Some older experiment scripts may write `summary.csv` or `scene_results.csv` using different selection configurations. Those files are **not** the source of the table above. Use `export_run_results.csv` for the final paper's comparison.
+
+## Limitations and future work
+
+- The evaluation covers 138 NAVSIM mini scenes rather than the full benchmark.
+- The penalties use heuristic thresholds and do not guarantee physical feasibility.
+- The reranker changes relatively few selections, and some changed selections have substantially worse ADE/FDE.
+- Reported geometric penalties are not closed-loop collision outcomes.
+- The runtime overhead of reranking has not been systematically benchmarked.
+
+Potential next steps include improved candidate diversity, penalty calibration, better confidence filtering, explicit collision-outcome evaluation, and runtime profiling.
+
+## AI assistance disclosure
+
+Generative AI tools assisted with drafting and organizing evaluation scripts, debugging, and documentation. The authors were responsible for the project methodology, running experiments, interpreting results, and reviewing the submitted work. This disclosure describes assistance, not independent verification of every experimental result.
+
+## Attribution
+
+This project builds on the original [DiffusionDrive](https://github.com/hustvl/DiffusionDrive) implementation and the NAVSIM evaluation framework. Please retain the upstream repository's license, notices, and citations. The original work and pretrained model are credited to their respective authors.
